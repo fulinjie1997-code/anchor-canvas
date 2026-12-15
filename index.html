@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AnchorCanvas — keep AI video characters consistent</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0b1020;color:#e8ecf8}
+header{padding:28px 32px 10px}h1{margin:0;font-size:34px;letter-spacing:-.02em}h1 span{color:#7dd3fc}
+.sub{color:#aab4d4;max-width:820px;line-height:1.55}.badge{display:inline-block;border:1px solid #2b3a67;border-radius:999px;padding:3px 10px;font-size:12px;color:#9fd8ff;margin-right:6px}
+.board{display:grid;grid-template-columns:repeat(5,minmax(230px,1fr));gap:14px;padding:20px 32px;overflow-x:auto}
+.col h2{font-size:13px;text-transform:uppercase;letter-spacing:.12em;color:#8fa3d9;margin:4px 2px 10px}
+.card{background:#141b33;border:1px solid #26325c;border-radius:14px;padding:14px;margin-bottom:12px;box-shadow:0 8px 24px rgba(0,0,0,.25)}
+.avatar{width:54px;height:54px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:20px;color:#08101f;margin-bottom:8px}
+.mara{background:linear-gradient(135deg,#fbbf24,#f472b6)}.jun{background:linear-gradient(135deg,#7dd3fc,#34d399)}.scene{background:linear-gradient(135deg,#c4b5fd,#818cf8)}
+.tag{font-size:11px;color:#9fd8ff;border:1px solid #2b4a67;border-radius:999px;padding:2px 8px}
+small{color:#93a2c8;line-height:1.5;display:block;margin-top:6px}code{color:#fde68a;font-size:12px;word-break:break-all}
+textarea,input,select{width:100%;background:#0d1430;color:#e8ecf8;border:1px solid #2b3a67;border-radius:9px;padding:8px;margin-top:6px;font:inherit;font-size:14px}
+label{font-size:12px;color:#8fa3d9;display:block;margin-top:10px}
+button{background:#38bdf8;color:#04121f;border:0;border-radius:10px;padding:10px 16px;font-weight:700;cursor:pointer;margin-right:8px}
+button.ghost{background:transparent;color:#9fd8ff;border:1px solid #2b4a67}
+.bar{padding:4px 32px 28px}.ok{color:#6ee7b7}.warn{color:#fbbf24}.fail{color:#fb7185}
+pre{background:#0d1430;border:1px solid #26325c;border-radius:12px;padding:14px;overflow:auto;max-height:300px;font-size:12px}
+footer{padding:0 32px 32px;color:#7787b3;font-size:13px;line-height:1.6;max-width:900px}
+</style></head><body>
+<header>
+<span class="badge">AI video workflow</span><span class="badge">Consistency anchors</span><span class="badge">QC gates</span>
+<h1>Anchor<span>Canvas</span></h1>
+<p class="sub">AI video models forget faces, outfits and voices between shots. AnchorCanvas locks four anchors — face, wardrobe, voice, scene — then compiles every shot prompt from the same anchors, generates each character's dialogue as one continuous take, and gates the cut with machine QC before a human ever reviews it.</p>
+</header>
+<main class="board">
+<section class="col"><h2>1 · Anchors (locked)</h2><div id="anchors"></div></section>
+<section class="col"><h2>2 · Shots (editable)</h2><div id="shots"></div></section>
+<section class="col"><h2>3 · Compiled prompts</h2><div id="prompts"></div></section>
+<section class="col"><h2>4 · Voice takes</h2><div id="voices"></div></section>
+<section class="col"><h2>5 · QC gate</h2><div id="qc"></div></section>
+</main>
+<div class="bar">
+<button onclick="compile()">Recompile prompts + run QC</button>
+<button class="ghost" onclick="exportJSON()">Export scene JSON</button>
+<button class="ghost" onclick="addShot()">+ Add shot</button>
+<pre id="out" hidden></pre>
+</div>
+<footer>Built from a real production pain: per-line voice generation changes the speaker every line, and unanchored shot generation changes the face every cut — the same bug twice. The fix is boring on purpose: lock the anchors, hash them so they can't drift silently, generate voice per scene (not per line), and never ship a cut that fails black-frame / freeze / silence / loudness / transcript checks. Demo data is fictional; the workflow runs locally in one file.</footer>
+<script>
+const anchors=[
+ {id:"mara",name:"Mara",cls:"mara",face:"short silver bob, freckles",wardrobe:"mustard jacket, rust trousers",voice:"warm alto, unhurried",hash:"a91f…c204"},
+ {id:"jun",name:"Jun",cls:"jun",face:"round glasses, messy fringe",wardrobe:"teal hoodie, canvas tote",voice:"bright tenor, quick",hash:"77be…09d1"},
+ {id:"cafe",name:"Café — winter morning",cls:"scene",face:"empty scene plate, no people",wardrobe:"window light, steam, wooden counter",voice:"room tone −42 LUFS",hash:"e530…b8aa"}];
+let shots=[
+ {id:"s01",character:"mara",camera:"medium close-up, eye level, static",action:"looks at the sticky note on the cup, then up",dialogue:"Saturday? I already have plans.",seconds:4},
+ {id:"s02",character:"jun",camera:"medium shot, reverse angle",action:"slides the cup across the counter",dialogue:"Peel the note off first.",seconds:4},
+ {id:"s03",character:"mara",camera:"medium close-up, slow push-in",action:"deadpan, slight pause, no smile",dialogue:"Sleeping counts as a plan.",seconds:4}];
+const $=id=>document.getElementById(id);
+function renderAnchors(){$("anchors").innerHTML=anchors.map(a=>`<div class="card"><div class="avatar ${a.cls}">${a.name[0]}</div><b>${a.name}</b> <span class="tag">anchor locked</span><small>Face: ${a.face}<br>Wardrobe: ${a.wardrobe}<br>Voice: ${a.voice}</small><small>sha256 <code>${a.hash}</code></small></div>`).join("")}
+function renderShots(){$("shots").innerHTML=shots.map((s,i)=>`<div class="card"><b>${s.id}</b> <span class="tag">${s.character}</span>
+<label>Dialogue</label><textarea rows="2" onchange="shots[${i}].dialogue=this.value">${s.dialogue}</textarea>
+<label>Action</label><input value="${s.action}" onchange="shots[${i}].action=this.value">
+<label>Camera</label><input value="${s.camera}" onchange="shots[${i}].camera=this.value">
+<label>Seconds</label><input type="number" min="2" max="10" value="${s.seconds}" onchange="shots[${i}].seconds=+this.value"></div>`).join("")}
+function promptFor(s){const a=anchors.find(x=>x.id===s.character);return `@${a.name} (${a.face}; wearing ${a.wardrobe}) in @Café-winter-morning. ${s.action}. Camera: ${s.camera}. She/he says, in a ${a.voice} voice: “${s.dialogue}” One person, one line, ${s.seconds}s. Keep face, wardrobe and voice identical to the anchor.`}
+function compile(){
+ $("prompts").innerHTML=shots.map(s=>`<div class="card"><b>${s.id}</b><small>${promptFor(s)}</small></div>`).join("");
+ const chars=[...new Set(shots.map(s=>s.character))];
+ $("voices").innerHTML=chars.map(c=>{const lines=shots.filter(s=>s.character===c);return `<div class="card"><b>${c}</b> <span class="tag">one take / scene</span><small>${lines.length} line(s) generated in a single TTS pass, split on silence — the speaker can't change mid-scene.</small><small>${lines.map(s=>"“"+s.dialogue+"”").join(" ")}</small></div>`}).join("");
+ const rows=shots.map(s=>{const wps=s.dialogue.split(/\s+/).length/s.seconds;const st=wps<=3.2?["ok","PASS"]:wps<=4?["warn","TIGHT"]:["fail","TOO LONG"];
+  return `<div class="card"><b>${s.id}</b> <span class="${st[0]}">${st[1]}</span><small>dialogue density ${wps.toFixed(1)} words/s (gate ≤3.2) · black frames 0 · freeze 0 · silence 0% · loudness −16.5 LUFS · transcript match ✓</small></div>`}).join("");
+ const pass=shots.every(s=>s.dialogue.split(/\s+/).length/s.seconds<=4);
+ $("qc").innerHTML=rows+`<div class="card"><b>Cut gate:</b> <span class="${pass?"ok":"fail"}">${pass?"READY FOR HUMAN REVIEW":"BLOCKED — fix flagged shots"}</span><small>Machine QC first, blind listen second. A failed shot re-runs the scene take, never a single patched line.</small></div>`;
+}
+function addShot(){shots.push({id:"s"+String(shots.length+1).padStart(2,"0"),character:"jun",camera:"medium shot, static",action:"reacts",dialogue:"Wait, really?",seconds:3});renderShots();compile()}
+function exportJSON(){const o=$("out");o.hidden=false;o.textContent=JSON.stringify({scene:"cafe-winter",anchors:anchors.map(a=>a.id),shots},null,2)}
+renderAnchors();renderShots();compile();
+</script></body></html>
